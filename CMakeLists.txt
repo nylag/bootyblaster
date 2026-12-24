@@ -1,0 +1,85 @@
+cmake_minimum_required(VERSION 3.25.0)
+
+project(bootyblaster
+    VERSION 1.0.0
+    DESCRIPTION "BootyBlaster - 16-pad drum synthesizer"
+    LANGUAGES C CXX
+)
+
+set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES ON CACHE BOOL "" FORCE)
+set(SMTG_ENABLE_VSTGUI_SUPPORT ON CACHE BOOL "" FORCE)
+set(SMTG_CREATE_PLUGIN_LINK OFF CACHE BOOL "" FORCE)
+set(SMTG_CREATE_MODULE_INFO ON CACHE BOOL "" FORCE)
+set(SMTG_RUN_VST_VALIDATOR OFF CACHE BOOL "" FORCE)
+
+# Path to a local Steinberg VST3 SDK checkout. The SDK is not vendored in this
+# repository; by default it is expected next to this folder as ../external/vst3sdk.
+set(VST3SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../external/vst3sdk"
+    CACHE PATH "Path to the Steinberg VST3 SDK checkout (with VSTGUI)")
+if(NOT EXISTS "${VST3SDK_PATH}/CMakeLists.txt")
+    message(FATAL_ERROR
+        "VST3SDK_PATH does not point to a VST3 SDK checkout: ${VST3SDK_PATH}\n"
+        "Pass -DVST3SDK_PATH=<path to vst3sdk> when configuring.")
+endif()
+get_filename_component(VST3SDK_DIR "${VST3SDK_PATH}" ABSOLUTE)
+
+add_subdirectory("${VST3SDK_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/vst3sdk")
+
+set(core_sources
+    source/parameters.h
+    source/wavetables.h
+    source/wavetables.cpp
+    source/engine.h
+    source/engine.cpp
+)
+
+set(plugin_sources
+    ${core_sources}
+    source/pluginids.h
+    source/state.h
+    source/processor.h
+    source/processor.cpp
+    source/controller.h
+    source/controller.cpp
+    source/editor.h
+    source/editor.cpp
+    source/entry.cpp
+    ${VST3SDK_DIR}/public.sdk/source/main/moduleinit.cpp
+)
+
+if(SMTG_WIN)
+    list(APPEND plugin_sources ${VST3SDK_DIR}/public.sdk/source/main/dllmain.cpp)
+elseif(SMTG_MAC)
+    list(APPEND plugin_sources ${VST3SDK_DIR}/public.sdk/source/main/macmain.cpp)
+elseif(SMTG_LINUX)
+    list(APPEND plugin_sources ${VST3SDK_DIR}/public.sdk/source/main/linuxmain.cpp)
+endif()
+
+smtg_add_vst3plugin(bootyblaster PACKAGE_NAME "BootyBlaster" SOURCES_LIST ${plugin_sources})
+smtg_target_configure_version_file(bootyblaster)
+
+# Pad-face artwork (see tools/convert_pad_assets.ps1). Packaged into
+# Contents/Resources/<file> so the editor loads it via CResourceDescription.
+smtg_target_add_plugin_resources(bootyblaster
+    RESOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_blac_cat.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_cathi.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_cat_kitty.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_catlook.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_catstare.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_kitten.png
+)
+
+target_compile_features(bootyblaster PRIVATE cxx_std_17)
+target_include_directories(bootyblaster PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/source")
+target_link_libraries(bootyblaster PRIVATE sdk vstgui_support)
+
+if(SMTG_WIN)
+    target_compile_definitions(bootyblaster PRIVATE NOMINMAX _USE_MATH_DEFINES)
+endif()
+
+# Standalone DSP verification executable (no VST3 SDK dependency)
+add_executable(bootyblaster_tests tests/engine_tests.cpp ${core_sources})
+target_compile_features(bootyblaster_tests PRIVATE cxx_std_17)
+target_include_directories(bootyblaster_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/source")
