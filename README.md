@@ -19,6 +19,8 @@ generator** that fires at the start of the hit.
   4 = wide-eyed cat, 5 = staring cat, 6 = kitten, then repeating). The animated
   pads (3, 6, 9, 12 and 15) are static at rest and **play their animation once
   each time the pad is triggered**, returning to the rest frame afterwards.
+  Retriggering a pad from MIDI while it is still lit restarts the animation from
+  the first frame (the processor sends per-pad trigger counters to the editor).
 - Velocity scales the hit; pads are one-shot and monophonic per pad, so a
   retrigger restarts that drum.
 - The factory kit starts with a full set of drums (kick, snare, clap, hats,
@@ -72,8 +74,10 @@ The cat images in `resources/` drive the pad faces:
   sheets whose frames are resampled to the editor's 50 ms timer (the 30 ms/89-frame
   cat becomes 53 frames ≈ 2.65 s, the 50 ms/10-frame kitten stays 10 frames = 0.5 s).
 - Animated pads play once per trigger. Triggers come from mouse clicks (local) or
-  from the read-only Pad Activity parameter the processor emits for MIDI/host
-  playback (see `PadGrid` in `source/editor.cpp`).
+  from the read-only Pad Activity and Pad Triggers parameters the processor emits
+  for MIDI/host playback; the four Pad Triggers parameters pack 4-bit per-pad
+  trigger counters so retriggers are seen even while a pad is still lit (see
+  `PadGrid` in `source/editor.cpp`).
 - Regenerate the faces after changing an image or the grid size:
 
 ```powershell
@@ -98,12 +102,14 @@ Outputs:
 
 - `build\VST3\Release\BootyBlaster.vst3` – VST3 bundle (with `Contents\Resources\face_*.png`)
 - `build\Release\bootyblaster_tests.exe` – offline DSP verification suite
+- `build\Release\bootyblaster_processor_tests.exe` – processor-to-editor pad feedback checks
 - `build\bin\Release\validator.exe` – Steinberg VST3 plug-in validator
 
 Run verification:
 
 ```powershell
 & '.\build\Release\bootyblaster_tests.exe'
+& '.\build\Release\bootyblaster_processor_tests.exe'
 & '.\build\bin\Release\validator.exe' '.\build\VST3\Release\BootyBlaster.vst3'
 ```
 

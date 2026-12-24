@@ -141,6 +141,8 @@ void DrumEngine::initialize(float sampleRate) {
         pads_[static_cast<size_t>(i)] = PadVoice{};
         pads_[static_cast<size_t>(i)].rng = 0x9E3779B9u * static_cast<uint32_t>(i + 1) + 0x1234567u;
         activity_[static_cast<size_t>(i)] = 0.0f;
+        // triggerCounts_ intentionally survives re-initialization so a sample
+        // rate change does not reset the UI's trigger sequence.
     }
 
     ParamValues defaults;
@@ -159,8 +161,8 @@ void DrumEngine::setParameter(ParamID id, double normalized) {
         hotSauce_ = static_cast<float>(plain);
         return;
     }
-    if (id == pPadActivity) {
-        return; // UI meter, written by the processor, never a sound parameter
+    if (id >= pPadActivity) {
+        return; // UI-only meter/counter params, written by the processor
     }
 
     const int pad = paramPad(id);
@@ -202,6 +204,7 @@ void DrumEngine::triggerPad(int pad, float velocity) {
     if (pad < 0 || pad >= kNumPads) return;
     pads_[static_cast<size_t>(pad)].trigger(velocity, sampleRate_);
     activity_[static_cast<size_t>(pad)] = 1.0f;
+    ++triggerCounts_[static_cast<size_t>(pad)];
 }
 
 void DrumEngine::allNotesOff() {
@@ -264,6 +267,11 @@ uint16_t DrumEngine::activityMask() const {
         }
     }
     return mask;
+}
+
+uint32_t DrumEngine::triggerCount(int pad) const {
+    if (pad < 0 || pad >= kNumPads) return 0;
+    return triggerCounts_[static_cast<size_t>(pad)];
 }
 
 } // namespace bootyblaster

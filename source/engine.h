@@ -74,6 +74,7 @@ public:
     void render(float* left, float* right, int numSamples);
     int activeVoiceCount() const;
     uint16_t activityMask() const;
+    uint32_t triggerCount(int pad) const;
     const WavetableBank& wavetables() const { return bank_; }
 
 private:
@@ -81,6 +82,7 @@ private:
 
     std::array<PadVoice, kNumPads> pads_{};
     std::array<float, kNumPads> activity_{};
+    std::array<uint32_t, kNumPads> triggerCounts_{};
     WavetableBank bank_;
     float sampleRate_ = 48000.0f;
     float masterVolume_ = 0.7f;

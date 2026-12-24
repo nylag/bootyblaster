@@ -512,7 +512,7 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[11] Parameter table\n");
     {
-        check(kNumParams == 227, "parameter count is 227 (16 pads x 14 + master + hot sauce + activity)");
+        check(kNumParams == 231, "parameter count is 231 (16 pads x 14 + master + hot sauce + activity + 4 trigger counters)");
         bool valid = true;
         for (ParamID id = 0; id < kNumParams; ++id) {
             const auto& info = paramInfo(id);
@@ -577,6 +577,18 @@ int main() {
         Buffers longBuf(48000); // 1 s
         engine.render(longBuf.l.data(), longBuf.r.data(), 48000);
         check(engine.activityMask() == 0, "activity decays to zero after the illumination tail");
+
+        // Trigger counters: every trigger increments its pad's counter even
+        // when the pad is still lit, which is what restarts pad animations.
+        check(engine.triggerCount(0) == 1, "pad 1 counted its first trigger");
+        check(engine.triggerCount(15) == 1, "pad 16 counted its first trigger");
+        check(engine.triggerCount(7) == 0, "untouched pad counter stays at zero");
+        engine.triggerPad(0, 0.5f);
+        check(engine.triggerCount(0) == 2, "retriggering increments the pad's trigger counter");
+        engine.noteOn(kPadBaseNote + 15, 1.f);
+        check(engine.triggerCount(15) == 2, "MIDI note retrigger increments the pad's counter");
+        engine.noteOn(kPadBaseNote - 1, 1.f);
+        check(engine.triggerCount(0) == 2, "notes outside the pad range are not counted");
     }
 
     std::printf("\n%s (%d failures)\n", gFailures ? "TESTS FAILED" : "ALL TESTS PASSED", gFailures);

@@ -62,9 +62,20 @@ inline constexpr bool isPadParam(ParamID id) {
 enum GlobalParam : ParamID {
     pMasterVolume = kNumPads * kNumPadParams,
     pHotSauce,
-    pPadActivity, // read-only UI meter: 16-bit pad mask, packed into 0..1
+    pPadActivity,  // read-only UI meter: 16-bit lit-pad mask, packed into 0..1
+    // Read-only UI counters: four 4-bit trigger counters per parameter, so
+    // every pad trigger (including retriggers while still lit) is observable.
+    pPadTrigger0,
+    pPadTrigger1,
+    pPadTrigger2,
+    pPadTrigger3,
     kNumParams
 };
+
+constexpr int kTriggerPadsPerParam = 4;
+constexpr int kNumTriggerParams = 4;
+static_assert(kNumTriggerParams * kTriggerPadsPerParam == kNumPads,
+              "trigger counter params must cover every pad");
 
 enum ParamUnit : int {
     kUnitGeneric = 0,
@@ -176,6 +187,11 @@ inline const ParamInfo& paramInfo(ParamID id) {
         out[pMasterVolume] = {"Master Volume", "Master", "Master", kUnitPercent, 0, 1, 0.7};
         out[pHotSauce] = {"Hot Sauce", "Hot Sauce", "Master", kUnitPercent, 0, 1, 0.0};
         out[pPadActivity] = {"Pad Activity", "Activity", "Master", kUnitGeneric, 0, 65535, 0};
+        for (int i = 0; i < kNumTriggerParams; ++i) {
+            const std::string suffix = std::to_string(i + 1);
+            out[pPadTrigger0 + i] = {"Pad Triggers " + suffix, "Triggers " + suffix,
+                                     "Master", kUnitGeneric, 0, 65535, 0};
+        }
 
         return out;
     }();

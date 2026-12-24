@@ -234,16 +234,36 @@ tresult PLUGIN_API BootyBlasterProcessor::process(ProcessData& data) {
         data.outputs[0].silenceFlags = (!hadVoices && timeline_.empty()) ? ~static_cast<uint64>(0) : 0;
     }
 
-    // Forward pad illumination to the editor as a read-only parameter.
+    // Forward pad illumination and per-pad trigger counters to the editor as
+    // read-only parameters. The counters make retriggers observable even while
+    // the pad is still lit (the activity mask alone would not change).
+    auto publishParam = [&data](ParamID id, double normalized) -> bool {
+        if (data.outputParameterChanges == nullptr) return false;
+        int32 index = 0;
+        IParamValueQueue* queue = data.outputParameterChanges->addParameterData(id, index);
+        if (queue == nullptr) return false;
+        int32 pointIndex = 0;
+        return queue->addPoint(0, normalized, pointIndex) == kResultTrue;
+    };
+
     const uint16_t activityMask = engine_.activityMask();
     if (activityMask != lastActivityMask_) {
-        lastActivityMask_ = activityMask;
-        if (data.outputParameterChanges != nullptr) {
-            int32 index = 0;
-            if (IParamValueQueue* queue =
-                    data.outputParameterChanges->addParameterData(pPadActivity, index)) {
-                int32 pointIndex = 0;
-                queue->addPoint(0, static_cast<ParamValue>(activityMask) / 65535.0, pointIndex);
+        if (publishParam(pPadActivity, static_cast<ParamValue>(activityMask) / 65535.0)) {
+            lastActivityMask_ = activityMask;
+        }
+    }
+
+    for (int g = 0; g < kNumTriggerParams; ++g) {
+        uint16_t packed = 0;
+        for (int slot = 0; slot < kTriggerPadsPerParam; ++slot) {
+            const uint32_t count =
+                engine_.triggerCount(g * kTriggerPadsPerParam + slot) & 0x0Fu;
+            packed = static_cast<uint16_t>(packed | (count << (slot * 4)));
+        }
+        if (packed != lastTriggerPack_[static_cast<size_t>(g)]) {
+            const ParamID id = static_cast<ParamID>(pPadTrigger0 + g);
+            if (publishParam(id, static_cast<ParamValue>(packed) / 65535.0)) {
+                lastTriggerPack_[static_cast<size_t>(g)] = packed;
             }
         }
     }

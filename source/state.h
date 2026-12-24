@@ -32,7 +32,9 @@ inline Steinberg::tresult writeParamState(Steinberg::IBStream* stream, const Nor
     if (stream->write(&version, sizeof(version)) != kResultTrue) return kResultFalse;
     if (stream->write(&count, sizeof(count)) != kResultTrue) return kResultFalse;
     for (ParamID id = 0; id < kNumParams; ++id) {
-        float value = static_cast<float>(params[id]);
+        // Read-only UI feedback (pad illumination + trigger counters) is
+        // runtime state and is never persisted.
+        float value = id >= pPadActivity ? 0.f : static_cast<float>(params[id]);
         if (stream->write(&value, sizeof(value)) != kResultTrue) return kResultFalse;
     }
     return kResultTrue;
@@ -52,7 +54,9 @@ inline Steinberg::tresult readParamState(Steinberg::IBStream* stream, Normalized
     for (int32_t i = 0; i < readable; ++i) {
         float value = 0.f;
         if (stream->read(&value, sizeof(value)) != kResultTrue) return kResultFalse;
-        params[static_cast<size_t>(i)] = std::clamp(static_cast<double>(value), 0.0, 1.0);
+        if (static_cast<ParamID>(i) < pPadActivity) {
+            params[static_cast<size_t>(i)] = std::clamp(static_cast<double>(value), 0.0, 1.0);
+        }
     }
     return kResultTrue;
 }

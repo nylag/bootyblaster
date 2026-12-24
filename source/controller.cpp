@@ -91,7 +91,7 @@ tresult PLUGIN_API BootyBlasterController::initialize(FUnknown* context) {
         UString(pinfo.units, USTRINGSIZE(pinfo.units)).assign(USTRING(unitForParam(info.unit)));
         pinfo.id = id;
         pinfo.unitId = groupToUnitId(info.group);
-        pinfo.flags = id == pPadActivity
+        pinfo.flags = id >= pPadActivity
             ? static_cast<uint32> (ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden)
             : static_cast<uint32> (ParameterInfo::kCanAutomate);
         pinfo.defaultNormalizedValue = plainToNormalized(id, info.defaultPlain);

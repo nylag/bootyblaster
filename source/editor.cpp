@@ -362,12 +362,36 @@ public:
 
     void setActivityMask(uint16_t mask) {
         if (activityMask_ == mask) return;
-        const uint16_t rising = static_cast<uint16_t>(mask & ~activityMask_);
         activityMask_ = mask;
-        for (int i = 0; i < kNumPads; ++i) {
-            if ((rising & (1u << i)) != 0) startAnimation(i);
-        }
         invalid();
+    }
+
+    // Each parameter carries four 4-bit per-pad trigger counters. Every trigger
+    // changes its pad's nibble, so retriggers are detected even while the pad is
+    // still lit. Counters only ever increase, so a change means a new trigger.
+    void setTriggerCounters(const std::array<uint16_t, kNumTriggerParams>& packed) {
+        if (!triggerCountersValid_) {
+            triggerCounters_ = packed;
+            triggerCountersValid_ = true;
+            return;
+        }
+        uint16_t triggered = 0;
+        for (int g = 0; g < kNumTriggerParams; ++g) {
+            const uint16_t before = triggerCounters_[static_cast<size_t>(g)];
+            const uint16_t now = packed[static_cast<size_t>(g)];
+            if (before == now) continue;
+            for (int slot = 0; slot < kTriggerPadsPerParam; ++slot) {
+                const int shift = slot * 4;
+                if (((before >> shift) & 0x0Fu) != ((now >> shift) & 0x0Fu)) {
+                    const int pad = g * kTriggerPadsPerParam + slot;
+                    triggered = static_cast<uint16_t>(triggered | (1u << pad));
+                }
+            }
+            triggerCounters_[static_cast<size_t>(g)] = now;
+        }
+        for (int i = 0; i < kNumPads; ++i) {
+            if ((triggered & (1u << i)) != 0) startAnimation(i);
+        }
     }
 
     void flash(int pad) {
@@ -542,6 +566,8 @@ private:
     int flashPad_ = -1;
     int flashTicks_ = 0;
     uint16_t activityMask_ = 0;
+    std::array<uint16_t, kNumTriggerParams> triggerCounters_{};
+    bool triggerCountersValid_ = false;
     std::array<SharedPointer<CBitmap>, kNumPadFaces> faces_{};
     std::array<PadAnimation, kNumPads> animation_{};
     std::function<void(int, float)> onSelect_;
@@ -748,10 +774,18 @@ void BootyBlasterEditor::refreshControls() {
         const double activity = controller->getParamNormalized(pPadActivity);
         const auto mask = static_cast<uint16_t>(
             std::lround(normalizedToPlain(pPadActivity, activity)));
+        std::array<uint16_t, kNumTriggerParams> triggers{};
+        for (int g = 0; g < kNumTriggerParams; ++g) {
+            const ParamID id = static_cast<ParamID>(pPadTrigger0 + g);
+            const double norm = controller->getParamNormalized(id);
+            triggers[static_cast<size_t>(g)] = static_cast<uint16_t>(
+                std::lround(normalizedToPlain(id, norm)));
+        }
         // Advance running animations first so a trigger detected below starts
         // on frame 0 and gets a full tick before it advances.
         padGrid_->tick();
         padGrid_->setActivityMask(mask);
+        padGrid_->setTriggerCounters(triggers);
     }
 }
 

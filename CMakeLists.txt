@@ -83,3 +83,20 @@ endif()
 add_executable(bootyblaster_tests tests/engine_tests.cpp ${core_sources})
 target_compile_features(bootyblaster_tests PRIVATE cxx_std_17)
 target_include_directories(bootyblaster_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/source")
+
+# Processor-to-editor pad feedback verification (uses VST3 hosting helpers)
+add_executable(bootyblaster_processor_tests
+    tests/processor_tests.cpp
+    source/processor.cpp
+    source/engine.cpp
+    source/wavetables.cpp
+)
+target_compile_features(bootyblaster_processor_tests PRIVATE cxx_std_17)
+target_include_directories(bootyblaster_processor_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/source"
+    "${VST3SDK_DIR}"
+)
+target_link_libraries(bootyblaster_processor_tests PRIVATE sdk sdk_hosting)
+if(SMTG_WIN)
+    target_compile_definitions(bootyblaster_processor_tests PRIVATE NOMINMAX _USE_MATH_DEFINES)
+endif()

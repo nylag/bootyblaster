@@ -71,6 +71,7 @@ private:
     std::atomic<uint32_t> previewWrite_{0};
     std::atomic<uint32_t> previewRead_{0};
     uint16_t lastActivityMask_ = 0;
+    std::array<uint16_t, bootyblaster::kNumTriggerParams> lastTriggerPack_{};
 };
 
 } // namespace Vst
