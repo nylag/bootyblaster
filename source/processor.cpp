@@ -13,6 +13,13 @@ namespace Vst {
 
 using namespace bootyblaster;
 
+namespace {
+// Smoothed final-output RMS meter (drives the Hot Sauce bottle artwork).
+constexpr double kOutputRmsReference = 0.20;
+constexpr double kOutputRmsAttackSeconds = 0.012;
+constexpr double kOutputRmsReleaseSeconds = 0.20;
+} // namespace
+
 BootyBlasterProcessor::BootyBlasterProcessor()
 : params_(defaultNormalizedParams()) {
     timeline_.reserve(128);
@@ -54,6 +61,9 @@ tresult PLUGIN_API BootyBlasterProcessor::setupProcessing(ProcessSetup& setup) {
     tresult result = AudioEffect::setupProcessing(setup);
     if (result != kResultTrue) return result;
 
+    sampleRate_ = setup.sampleRate > 0.0 ? setup.sampleRate : 48000.0;
+    outputRms_ = 0.0;
+    lastOutputRms_ = -1;
     engine_.initialize(static_cast<float>(setup.sampleRate));
     for (ParamID id = 0; id < kNumParams; ++id) {
         engine_.setParameter(id, params_[id]);
@@ -90,6 +100,11 @@ bool BootyBlasterProcessor::popPreview(PreviewEvent& event) {
 }
 
 tresult PLUGIN_API BootyBlasterProcessor::notify(IMessage* message) {
+    if (message != nullptr && message->getMessageID() != nullptr &&
+        std::strcmp(message->getMessageID(), "BootyBlasterCatBlast") == 0) {
+        catBlastRequests_.fetch_add(1, std::memory_order_release);
+        return kResultTrue;
+    }
     if (message != nullptr && message->getMessageID() != nullptr &&
         std::strcmp(message->getMessageID(), "BootyBlasterPadPreview") == 0) {
         if (IAttributeList* attributes = message->getAttributes()) {
@@ -130,8 +145,11 @@ void BootyBlasterProcessor::renderSegment(float* left, float* right, int32 numSa
 
 tresult PLUGIN_API BootyBlasterProcessor::process(ProcessData& data) {
     const int32 numSamples = data.numSamples;
-    const bool hadVoices = engine_.activeVoiceCount() > 0;
     timeline_.clear();
+
+    // Cat Blast button presses arrive from the editor as messages.
+    uint32_t blastRequests = catBlastRequests_.exchange(0, std::memory_order_acq_rel);
+    while (blastRequests-- > 0) engine_.triggerCatBlast();
 
     // Pad clicks arrive as controller messages: turn them into note-ons.
     PreviewEvent preview;
@@ -184,6 +202,10 @@ tresult PLUGIN_API BootyBlasterProcessor::process(ProcessData& data) {
     std::stable_sort(timeline_.begin(), timeline_.end(),
                      [](const TimelineEvent& a, const TimelineEvent& b) { return a.offset < b.offset; });
 
+    // Cat Blast can make sound even with no voices or events yet (it schedules
+    // its own pad hits), so never flag a block as silent while it is active.
+    const bool activeAtStart = engine_.activeVoiceCount() > 0 || engine_.catBlastActive();
+
     float* outL = nullptr;
     float* outR = nullptr;
     if (data.numOutputs > 0 && data.outputs[0].numChannels >= 2) {
@@ -230,13 +252,52 @@ tresult PLUGIN_API BootyBlasterProcessor::process(ProcessData& data) {
         }
     }
 
-    if (data.numOutputs > 0) {
-        data.outputs[0].silenceFlags = (!hadVoices && timeline_.empty()) ? ~static_cast<uint64>(0) : 0;
+    // Final-output RMS meter (post master + Hot Sauce), smoothed so brief
+    // blocks never flash-miss a hit and the artwork doesn't flicker.
+    if (outL != nullptr && numSamples > 0) {
+        const float* rightSamples = outR != nullptr ? outR : outL;
+        double sumSquares = 0.0;
+        for (int32 s = 0; s < numSamples; ++s) {
+            const double l = static_cast<double>(outL[s]);
+            const double r = static_cast<double>(rightSamples[s]);
+            sumSquares += l * l + r * r;
+        }
+        const double blockRms = std::sqrt(sumSquares / (2.0 * numSamples));
+        const double target = std::clamp(blockRms / kOutputRmsReference, 0.0, 1.0);
+        const double seconds = static_cast<double>(numSamples) / sampleRate_;
+        if (seconds > 0.0) {
+            const double tau =
+                target > outputRms_ ? kOutputRmsAttackSeconds : kOutputRmsReleaseSeconds;
+            const double alpha = 1.0 - std::exp(-seconds / tau);
+            outputRms_ += (target - outputRms_) * alpha;
+        }
     }
 
-    // Forward pad illumination and per-pad trigger counters to the editor as
-    // read-only parameters. The counters make retriggers observable even while
-    // the pad is still lit (the activity mask alone would not change).
+    if (data.numOutputs > 0) {
+        const bool silent = !activeAtStart && engine_.activeVoiceCount() == 0 &&
+                            !engine_.catBlastActive() && timeline_.empty();
+        data.outputs[0].silenceFlags = silent ? ~static_cast<uint64>(0) : 0;
+        if (silent && data.outputs[0].numChannels > 0) {
+            if (data.symbolicSampleSize == kSample32 && data.outputs[0].channelBuffers32) {
+                for (int32 ch = 0; ch < data.outputs[0].numChannels; ++ch) {
+                    if (float* buffer = data.outputs[0].channelBuffers32[ch]) {
+                        std::fill(buffer, buffer + numSamples, 0.0f);
+                    }
+                }
+            } else if (data.symbolicSampleSize == kSample64 && data.outputs[0].channelBuffers64) {
+                for (int32 ch = 0; ch < data.outputs[0].numChannels; ++ch) {
+                    if (double* buffer = data.outputs[0].channelBuffers64[ch]) {
+                        std::fill(buffer, buffer + numSamples, 0.0);
+                    }
+                }
+            }
+        }
+    }
+
+    // Forward pad illumination, per-pad trigger counters, output RMS and the
+    // Cat Blast counter to the editor as read-only parameters. The counters
+    // make retriggers observable even while a pad is still lit (the activity
+    // mask alone would not change).
     auto publishParam = [&data](ParamID id, double normalized) -> bool {
         if (data.outputParameterChanges == nullptr) return false;
         int32 index = 0;
@@ -265,6 +326,18 @@ tresult PLUGIN_API BootyBlasterProcessor::process(ProcessData& data) {
             if (publishParam(id, static_cast<ParamValue>(packed) / 65535.0)) {
                 lastTriggerPack_[static_cast<size_t>(g)] = packed;
             }
+        }
+    }
+
+    const int32 rmsQuantized = static_cast<int32>(std::lround(outputRms_ * 1000.0));
+    if (rmsQuantized != lastOutputRms_) {
+        if (publishParam(pOutputRms, outputRms_)) lastOutputRms_ = rmsQuantized;
+    }
+
+    const uint16_t blastCounter = static_cast<uint16_t>(engine_.catBlastTriggerCount() & 0xFFFFu);
+    if (blastCounter != lastCatBlast_) {
+        if (publishParam(pCatBlast, static_cast<ParamValue>(blastCounter) / 65535.0)) {
+            lastCatBlast_ = blastCounter;
         }
     }
 

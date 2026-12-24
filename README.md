@@ -8,7 +8,8 @@ generator** that fires at the start of the hit.
 
 ## The 16 pads
 
-- Pads map to MIDI notes **36–51** (pad 1 = note 36).
+- Pads map to MIDI notes **36–51** (pad 1 = note 36); MIDI note 52 triggers
+  **Cat Blast** (see below).
 - The grid is laid out like a drum machine: **pad 1 is bottom-left, pad 16 is top-right**.
 - **Click a pad to play it** and select it for editing; click height sets velocity.
   MIDI notes 36–51 trigger the same pads. (Pad clicks need the host to be
@@ -55,12 +56,34 @@ generator** that fires at the start of the hit.
 ## Master
 
 - **Master Volume**
-- **Hot Sauce** – the big knob at the end of the chain: a two-pass sine
+- **Hot Sauce** – a horizontal fader at the end of the chain (click the track
+  to jump, drag, Shift = fine, wheel, right-click = reset): a two-pass sine
   wavefolder followed by an ultra limiter (instant attack, 120 ms release,
   −0.45 dBFS ceiling). It distorts by folding instead of clipping and pins the
   output to the ceiling, so turning it up fills the limit of destruction without
   ever exceeding it. 0 % is an exact bypass.
 - Mod wheel (CC 1) controls Hot Sauce.
+- **Hot Sauce bottle artwork** – the panel has no drawn labels or readouts;
+  instead the `000.png`–`004.png` bottle stages react to the smoothed
+  **final-output RMS** (post master + Hot Sauce). `000.png` is the lowest stage
+  and `004.png` the hottest; silence returns to `000.png`. The processor
+  publishes the smoothed RMS as a read-only parameter for the editor.
+
+## Cat Blast
+
+- **CAT BLAST** button at the bottom of the pads panel (replacing the old info
+  text), or **MIDI note 52** (velocity 0 is ignored, notes 53+ are ignored).
+- A 2-second global burst: all pads flash in changing colors and every animated
+  cat pad loops for the duration.
+- The burst stutters, repeats, holds and folds the whole mix (randomized glitch
+  slices with a short fade-out at the tail, output bounded to ±1) and pushes the
+  transient generator up and randomized per slice (pitch up to 4×, shape, noise
+  type, mix and level raised). Pads with silent stored transient settings still
+  get transient material during the burst.
+- Randomized pad hits are scheduled during the burst, so Cat Blast is audible
+  even without incoming MIDI.
+- Retriggering restarts / extends the 2-second burst. Stored pad, transient and
+  FX parameters are never modified.
 
 ## Pad artwork
 
@@ -78,6 +101,8 @@ The cat images in `resources/` drive the pad faces:
   for MIDI/host playback; the four Pad Triggers parameters pack 4-bit per-pad
   trigger counters so retriggers are seen even while a pad is still lit (see
   `PadGrid` in `source/editor.cpp`).
+- `000.png`–`004.png` are the Hot Sauce bottle stages displayed on the Hot
+  Sauce panel (also under `Contents/Resources/`).
 - Regenerate the faces after changing an image or the grid size:
 
 ```powershell
@@ -100,7 +125,7 @@ or pass `-DVST3SDK_PATH=<path>` to point somewhere else.
 
 Outputs:
 
-- `build\VST3\Release\BootyBlaster.vst3` – VST3 bundle (with `Contents\Resources\face_*.png`)
+- `build\VST3\Release\BootyBlaster.vst3` – VST3 bundle (with `Contents\Resources\face_*.png` and `000.png`–`004.png`)
 - `build\Release\bootyblaster_tests.exe` – offline DSP verification suite
 - `build\Release\bootyblaster_processor_tests.exe` – processor-to-editor pad feedback checks
 - `build\bin\Release\validator.exe` – Steinberg VST3 plug-in validator

@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -157,7 +158,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[2] Silence when idle\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         Buffers buf(1024);
         engine.render(buf.l.data(), buf.r.data(), 1024);
@@ -168,15 +170,16 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[3] Pad mapping, velocity and note range\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         const auto p = baseParams();
         engine.setAllParameters(p);
 
         engine.noteOn(kPadBaseNote, 1.f);
         check(engine.activeVoiceCount() == 1, "note 36 triggers pad 1");
-        engine.noteOn(kPadBaseNote + kNumPads, 1.f);
-        check(engine.activeVoiceCount() == 1, "note outside 36..51 is ignored");
+        engine.noteOn(kCatBlastNote + 1, 1.f);
+        check(engine.activeVoiceCount() == 1, "note above 52 is ignored");
         engine.noteOn(kPadBaseNote + kNumPads - 1, 1.f);
         check(engine.activeVoiceCount() == 2, "note 51 triggers pad 16");
         engine.allNotesOff();
@@ -198,7 +201,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[4] Body oscillator frequency and pitch sweep\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
 
         auto p = baseParams();
@@ -227,7 +231,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[5] Body decay envelope\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         auto p = baseParams();
         setPad(p, 0, kBShape, kSine);
@@ -253,7 +258,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[6] Transient length is exact and independent of the body\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
 
         auto transientOnly = baseParams();
@@ -313,7 +319,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[7] Transient wavetable shapes\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         auto p = baseParams();
         setPad(p, 0, kBLevel, 0.0);
@@ -361,7 +368,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[8] Noise types and transient shaping\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         auto p = baseParams();
         setPad(p, 0, kBLevel, 0.0);
@@ -420,7 +428,8 @@ int main() {
         }
         check(directionChanges >= 2, "fold transfer curve is non-monotonic (folds back on itself)");
 
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         auto p = baseParams();
         setPad(p, 0, kBShape, kSine);
@@ -474,7 +483,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[10] Hot Sauce master destruction\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         auto p = baseParams();
         setPad(p, 0, kBShape, kSine);
@@ -512,7 +522,7 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[11] Parameter table\n");
     {
-        check(kNumParams == 231, "parameter count is 231 (16 pads x 14 + master + hot sauce + activity + 4 trigger counters)");
+        check(kNumParams == 233, "parameter count is 233 (16 pads x 14 + master + hot sauce + activity + 4 trigger counters + output RMS + cat blast)");
         bool valid = true;
         for (ParamID id = 0; id < kNumParams; ++id) {
             const auto& info = paramInfo(id);
@@ -545,7 +555,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[12] Factory kit\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         ParamValues defaults;
         int silentPads = 0;
@@ -560,7 +571,8 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[13] Pad activity mask (UI illumination)\n");
     {
-        DrumEngine engine;
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
         engine.initialize(kSr);
         engine.setAllParameters(baseParams());
         check(engine.activityMask() == 0, "no activity before triggering");
@@ -589,6 +601,110 @@ int main() {
         check(engine.triggerCount(15) == 2, "MIDI note retrigger increments the pad's counter");
         engine.noteOn(kPadBaseNote - 1, 1.f);
         check(engine.triggerCount(0) == 2, "notes outside the pad range are not counted");
+    }
+
+    // ------------------------------------------------------------------
+    std::printf("\n[14] Cat Blast (MIDI 52 + global glitch/stutter)\n");
+    {
+        auto cleanParams = baseParams();
+        setPad(cleanParams, 0, kBShape, kSine);
+        setPad(cleanParams, 0, kBPitch, 220);
+        setPad(cleanParams, 0, kBSweep, 0);
+        setPad(cleanParams, 0, kBDecay, 1200);
+        setPad(cleanParams, 0, kBLevel, 0.8);
+        setPad(cleanParams, 0, kTLength, 0);
+        setPad(cleanParams, 0, kTLevel, 0.0);
+        setPad(cleanParams, 0, kTNoise, kWhite);
+        setPad(cleanParams, 0, kFold, 0.0);
+        setPad(cleanParams, 0, kCrush, 0.0);
+
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
+        engine.initialize(kSr);
+        engine.setAllParameters(cleanParams);
+        Buffers baseline(6000);
+        engine.triggerPad(0, 1.f);
+        engine.render(baseline.l.data(), baseline.r.data(), 6000);
+        engine.allNotesOff();
+        Buffers quiet(48000); // let the pad illumination meter decay to off
+        engine.render(quiet.l.data(), quiet.r.data(), 48000);
+        check(engine.activityMask() == 0, "pad illumination clears after the baseline hit");
+
+        check(kCatBlastNote == 52, "Cat Blast is assigned to MIDI note 52");
+        engine.noteOn(kCatBlastNote, 1.f);
+        check(engine.catBlastTriggerCount() == 1, "note 52 triggers Cat Blast");
+        check(engine.catBlastActive(), "Cat Blast becomes active");
+        check(engine.activeVoiceCount() == 0, "note 52 itself plays no drum voice");
+        check(engine.activityMask() == 0 && engine.triggerCount(0) == 1,
+              "note 52 itself does not light or count a pad");
+
+        engine.noteOn(kCatBlastNote, 0.f);
+        check(engine.catBlastTriggerCount() == 1, "velocity-0 note 52 is ignored");
+        engine.noteOn(kCatBlastNote + 1, 1.f);
+        check(engine.catBlastTriggerCount() == 1, "notes above 52 are ignored");
+
+        // The blast renders a bounded, glitchy burst even with no input MIDI.
+        Buffers burst(24000); // 0.5 s
+        engine.render(burst.l.data(), burst.r.data(), 24000);
+        check(engine.catBlastActive(), "Cat Blast is still active 0.5 s in");
+        check(peak(burst.l) <= 1.0001f, "Cat Blast output stays bounded within +/-1");
+        check(rms(burst.l) > 0.01f, "Cat Blast makes sound without incoming MIDI");
+        check(peak(burst.l) > 0.1f, "Cat Blast scheduled hits are audible");
+        check(engine.activityMask() != 0, "Cat Blast scheduled hits illuminate pads");
+
+        // Retrigger extends the burst.
+        engine.noteOn(kCatBlastNote, 1.f);
+        check(engine.catBlastTriggerCount() == 2, "retriggering note 52 increments its counter");
+        Buffers second(48000); // 1 s
+        engine.render(second.l.data(), second.r.data(), 48000);
+        check(engine.catBlastActive(), "retrigger extends Cat Blast beyond the original end");
+        Buffers third(60000); // 1.25 s -> 2.75 s after the first trigger
+        engine.render(third.l.data(), third.r.data(), 60000);
+        check(!engine.catBlastActive(), "Cat Blast ends by itself after its 2 s burst");
+        check(peak(second.l) <= 1.0001f && peak(third.l) <= 1.0001f,
+              "burst stays bounded through its tail");
+
+        // After the burst the stored pad parameters are untouched: a clean
+        // (noise-free) pad renders identically without re-applying parameters.
+        engine.allNotesOff();
+        engine.triggerPad(0, 1.f);
+        Buffers afterBlast(6000);
+        engine.render(afterBlast.l.data(), afterBlast.r.data(), 6000);
+
+        auto reference = std::make_unique<DrumEngine>();
+        reference->initialize(kSr);
+        reference->setAllParameters(cleanParams);
+        Buffers expected(6000);
+        reference->triggerPad(0, 1.f);
+        reference->render(expected.l.data(), expected.r.data(), 6000);
+        check(maxAbsDifference(expected.l, baseline.l) < 1e-6f, "clean pad baseline is deterministic");
+        check(maxAbsDifference(expected.l, afterBlast.l) < 1e-6f,
+              "Cat Blast does not alter stored pad/transient parameters");
+        check(peak(afterBlast.l) > 0.05f, "normal pad playback returns after Cat Blast");
+
+        // Cat Blast generates transient material even for a pad with both its
+        // body and transient levels at zero, and pushes it up in frequency.
+        auto silentEngine = std::make_unique<DrumEngine>();
+        silentEngine->initialize(kSr);
+        auto silentParams = baseParams();
+        setPad(silentParams, 0, kBLevel, 0.0);
+        setPad(silentParams, 0, kTLength, 0);
+        setPad(silentParams, 0, kTLevel, 0.0);
+        setPad(silentParams, 0, kTNoise, kWhite);
+        silentEngine->setAllParameters(silentParams);
+        Buffers silent(2400);
+        silentEngine->triggerPad(0, 1.f);
+        silentEngine->render(silent.l.data(), silent.r.data(), 2400);
+        check(peak(silent.l) < 1e-7f, "silent pad stays silent normally");
+
+        silentEngine->allNotesOff();
+        silentEngine->triggerCatBlast();
+        silentEngine->triggerPad(0, 1.f);
+        Buffers blasted(2400);
+        silentEngine->render(blasted.l.data(), blasted.r.data(), 2400);
+        check(rms(blasted.l) > 0.01f, "Cat Blast creates transient material for a silent pad");
+        check(signChanges(blasted.l, 0, 2400) > 80,
+              "Cat Blast transient is pitched/filtered up (dense zero crossings)");
     }
 
     std::printf("\n%s (%d failures)\n", gFailures ? "TESTS FAILED" : "ALL TESTS PASSED", gFailures);

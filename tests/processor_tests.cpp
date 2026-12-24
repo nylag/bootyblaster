@@ -3,11 +3,13 @@
 #include "processor.h"
 
 #include "public.sdk/source/vst/hosting/eventlist.h"
+#include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -38,7 +40,7 @@ static uint16_t plainValue(ParamID id, double normalized) {
 }
 
 static void runBlock(BootyBlasterProcessor& proc, int frames, int notePitch,
-                     ParameterChanges& out) {
+                     ParameterChanges& out, uint64* silenceFlagsOut = nullptr) {
     EventList events;
     if (notePitch >= 0) {
         Event event{};
@@ -65,13 +67,15 @@ static void runBlock(BootyBlasterProcessor& proc, int frames, int notePitch,
     data.inputEvents = &events;
     data.outputParameterChanges = &out;
     proc.process(data);
+    if (silenceFlagsOut) *silenceFlagsOut = bus.silenceFlags;
 }
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("\n[1] Pad trigger feedback from processor\n");
 
-    BootyBlasterProcessor proc;
+    auto procStorage = std::make_unique<BootyBlasterProcessor>();
+    BootyBlasterProcessor& proc = *procStorage;
     check(proc.initialize(nullptr) == kResultTrue, "processor initializes");
     ProcessSetup setup{};
     setup.processMode = kRealtime;
@@ -133,6 +137,83 @@ int main() {
         out.clearQueue();
     }
 
+    // ------------------------------------------------------------------
+    std::printf("\n[2] Cat Blast feedback and output RMS meter\n");
+
+    auto blastProcStorage = std::make_unique<BootyBlasterProcessor>();
+    BootyBlasterProcessor& blastProc = *blastProcStorage;
+    check(blastProc.initialize(nullptr) == kResultTrue, "Cat Blast processor initializes");
+    check(blastProc.setupProcessing(setup) == kResultTrue, "Cat Blast processor setup succeeds");
+    blastProc.setActive(true);
+
+    out.clearQueue();
+    runBlock(blastProc, 512, -1, out);
+    check(findParam(out, pOutputRms, value) && value <= 1e-6,
+          "silent block reports zero output RMS");
+
+    // MIDI note 52 triggers Cat Blast and publishes its trigger counter.
+    out.clearQueue();
+    uint64 blastFlags = ~static_cast<uint64>(0);
+    runBlock(blastProc, 512, 52, out, &blastFlags);
+    check(blastFlags == 0, "Cat Blast blocks are not flagged silent");
+    check(findParam(out, pCatBlast, value) && plainValue(pCatBlast, value) == 1,
+          "MIDI note 52 publishes Cat Blast counter = 1");
+    check(findParam(out, pOutputRms, value) && value > 0.2,
+          "Cat Blast drives the output RMS meter up");
+
+    out.clearQueue();
+    runBlock(blastProc, 512, 52, out);
+    check(findParam(out, pCatBlast, value) && plainValue(pCatBlast, value) == 2,
+          "retriggering note 52 increments Cat Blast counter = 2");
+
+    // Editor button path: message -> processor -> same engine trigger.
+    HostMessage blastMessage;
+    blastMessage.setMessageID("BootyBlasterCatBlast");
+    check(blastProc.notify(&blastMessage) == kResultTrue, "Cat Blast button message is accepted");
+    out.clearQueue();
+    runBlock(blastProc, 512, -1, out);
+    check(findParam(out, pCatBlast, value) && plainValue(pCatBlast, value) == 3,
+          "Cat Blast button message increments the same counter = 3");
+
+    // Let the Cat Blast burst finish and its meter fall back to silence.
+    out.clearQueue();
+    for (int i = 0; i < 420; ++i) runBlock(blastProc, 512, -1, out); // ~4.5 s incl. pad tails
+    check(!findParam(out, pCatBlast, value), "Cat Blast counter stays stable after the burst");
+    check(findParam(out, pOutputRms, value) && value < 0.01,
+          "output RMS decays back to near zero after Cat Blast");
+
+    // Separate processor for a clean single-hit RMS envelope.
+    auto meterProcStorage = std::make_unique<BootyBlasterProcessor>();
+    BootyBlasterProcessor& meterProc = *meterProcStorage;
+    check(meterProc.initialize(nullptr) == kResultTrue, "meter processor initializes");
+    check(meterProc.setupProcessing(setup) == kResultTrue, "meter processor setup succeeds");
+    meterProc.setActive(true);
+
+    ParameterChanges meterOut;
+    runBlock(meterProc, 512, -1, meterOut);
+    check(findParam(meterOut, pOutputRms, value) && value <= 1e-6,
+          "meter starts at zero during silence");
+
+    meterOut.clearQueue();
+    runBlock(meterProc, 512, 36, meterOut); // full-velocity factory kick
+    const double hitLevel = findParam(meterOut, pOutputRms, value) ? value : -1.0;
+    std::printf("    full-velocity factory pad 1 publishes output RMS = %.4f\n", hitLevel);
+    check(hitLevel > 0.3, "full-velocity hit drives the Hot Sauce meter well up");
+
+    meterOut.clearQueue();
+    for (int i = 0; i < 50; ++i) runBlock(meterProc, 512, -1, meterOut); // ~0.53 s
+    const double afterHalfSecond = findParam(meterOut, pOutputRms, value) ? value : -1.0;
+    std::printf("    output RMS ~0.53 s after the hit = %.4f\n", afterHalfSecond);
+    check(afterHalfSecond >= 0.0 && afterHalfSecond < hitLevel * 0.75,
+          "output RMS decays after the hit");
+
+    meterOut.clearQueue();
+    for (int i = 0; i < 200; ++i) runBlock(meterProc, 512, -1, meterOut); // ~2.1 s
+    check(findParam(meterOut, pOutputRms, value) && value < 0.01,
+          "output RMS returns near zero during silence");
+
+    meterProc.terminate();
+    blastProc.terminate();
     proc.terminate();
     std::printf("\n%s (%d failures)\n", gFailures ? "TESTS FAILED" : "PROCESSOR TESTS PASSED",
                 gFailures);

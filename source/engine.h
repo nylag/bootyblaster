@@ -27,6 +27,18 @@ struct PadParams {
     float crush = 0.0f;
 };
 
+// Temporary per-slice modulation applied to transient generation during Cat Blast.
+// Derived from the stored pad parameters at render time, never written back to them.
+struct TransientMod {
+    bool active = false;
+    float pitchMult = 1.0f;
+    int shape = -1;     // -1 keeps the pad parameter
+    int noise = -1;     // -1 keeps the pad parameter
+    float mix = -1.0f;  // < 0 keeps the pad parameter
+    float shaping = -1.0f;
+    float level = -1.0f;
+};
+
 struct PadVoice {
     PadParams params;
     bool active = false;
@@ -51,7 +63,10 @@ struct PadVoice {
     float heldSample = 0.0f;
 
     void trigger(float velocityIn, float sampleRate);
-    float render(const WavetableBank& bank, float sampleRate);
+    // Cat Blast helper: stretches (or restarts) the transient so the glitch has
+    // transient material to shape. Does not modify the stored pad parameters.
+    void extendTransient(int minTotalSamples);
+    float render(const WavetableBank& bank, float sampleRate, const TransientMod& mod = {});
     float nextWhite();
     float nextNoise(int type);
 };
@@ -64,21 +79,51 @@ class DrumEngine {
 public:
     static constexpr float kHotCeiling = 0.95f; // -0.45 dBFS
     static constexpr float kActivityDecaySeconds = 0.25f;
+    static constexpr float kCatBlastSeconds = 2.0f;
 
     void initialize(float sampleRate);
     void setParameter(ParamID id, double normalized);
     void setAllParameters(const ParamValues& values);
     void noteOn(int note, float velocity);
     void triggerPad(int pad, float velocity);
+    void triggerCatBlast();
     void allNotesOff();
     void render(float* left, float* right, int numSamples);
     int activeVoiceCount() const;
     uint16_t activityMask() const;
     uint32_t triggerCount(int pad) const;
+    uint32_t catBlastTriggerCount() const { return catBlastTriggerCount_; }
+    bool catBlastActive() const { return catBlastActive_; }
     const WavetableBank& wavetables() const { return bank_; }
 
 private:
+    static constexpr int kGlitchBufferSize = 8192; // power of two
+
+    enum CatGlitchMode : int {
+        kGlitchNormal = 0,
+        kGlitchFold,
+        kGlitchHold,
+        kGlitchRepeat,
+        kGlitchMute
+    };
+
+    struct CatBlastSlice {
+        TransientMod transient;
+        int mode = kGlitchNormal;
+        float drive = 1.0f;
+        float fold = 0.0f;
+        int holdLen = 1;
+        int holdPhase = 0;
+        float held = 0.0f;
+        int bits = 12;
+        int repeatLen = 0;
+        int repeatPos = 0;
+    };
+
     float applyHotSauce(float x);
+    void beginCatBlastSlice();
+    float processCatBlastSample(float x);
+    float catRandom();
 
     std::array<PadVoice, kNumPads> pads_{};
     std::array<float, kNumPads> activity_{};
@@ -89,6 +134,20 @@ private:
     float hotSauce_ = 0.0f;
     float limitEnv_ = 0.0f;
     float limitRelease_ = 0.0f;
+
+    // ---- Cat Blast global glitch state -----------------------------------
+    bool catBlastActive_ = false;
+    float catBlastTimeLeft_ = 0.0f;
+    float catBlastEnvelope_ = 0.0f;
+    uint32_t catBlastTriggerCount_ = 0;
+    uint32_t catBlastRng_ = 0xC0FFEE11u;
+    int catBlastNextHitSamples_ = 0;
+    int catBlastSliceSamplesLeft_ = 0;
+    bool catBlastFirstSlice_ = true;
+    CatBlastSlice slice_{};
+    std::array<float, kGlitchBufferSize> glitchHistory_{};
+    int glitchWrite_ = 0;
+    std::array<float, kGlitchBufferSize> repeatBuffer_{};
 };
 
 } // namespace bootyblaster

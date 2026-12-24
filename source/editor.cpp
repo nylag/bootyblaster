@@ -43,6 +43,29 @@ SharedPointer<CFontDesc> fontValue = VSTGUI::owned(new CFontDesc("Segoe UI", 9, 
 SharedPointer<CFontDesc> fontPad = VSTGUI::owned(new CFontDesc("Segoe UI", 12, kBoldFace));
 SharedPointer<CFontDesc> fontPadSmall = VSTGUI::owned(new CFontDesc("Segoe UI", 8));
 SharedPointer<CFontDesc> fontBig = VSTGUI::owned(new CFontDesc("Segoe UI", 13, kBoldFace));
+SharedPointer<CFontDesc> fontBlast = VSTGUI::owned(new CFontDesc("Segoe UI", 18, kBoldFace));
+
+constexpr int kNumHotSauceStages = 5;
+
+// Hysteresis keeps the bottle artwork from flickering when the RMS level sits
+// right on a stage boundary.
+int nextHotStage(int current, double level) {
+    static constexpr double kThresholds[4] = {0.2, 0.4, 0.6, 0.8};
+    constexpr double kHysteresis = 0.02;
+    int stage = std::clamp(current, 0, kNumHotSauceStages - 1);
+    while (stage < kNumHotSauceStages - 1 && level >= kThresholds[stage] + kHysteresis) ++stage;
+    while (stage > 0 && level <= kThresholds[stage - 1] - kHysteresis) --stage;
+    return stage;
+}
+
+uint32_t hash32(uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7FEB352Du;
+    x ^= x >> 15;
+    x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return x;
+}
 
 void strokePoly(CDrawContext* context, const std::vector<std::pair<CCoord, CCoord>>& points,
                 const CColor& color, CCoord width) {
@@ -267,6 +290,179 @@ private:
     bool suppressNotify_ = false;
 };
 
+class HorizontalFader : public CControl {
+public:
+    HorizontalFader(const CRect& size, EditController* controller, ParamID id)
+    : CControl(size, nullptr, static_cast<int32_t>(id))
+    , controller_(controller)
+    , id_(id) {
+        setMin(0.f);
+        setMax(1.f);
+        bind();
+    }
+
+    CLASS_METHODS_NOCOPY(HorizontalFader, CControl)
+
+    void bind() {
+        const float def = static_cast<float>(plainToNormalized(id_, paramInfo(id_).defaultPlain));
+        suppressNotify_ = true;
+        setDefaultValue(def);
+        setValue(controller_ ? static_cast<float>(controller_->getParamNormalized(id_)) : def);
+        suppressNotify_ = false;
+        invalid();
+    }
+
+    void draw(CDrawContext* context) override {
+        const CRect r = getViewSize();
+        const CCoord pad = 7.0;
+        const CCoord cy = (r.top + r.bottom) * 0.5f;
+        const CRect track(r.left + pad, cy - 5.0, r.right - pad, cy + 5.0);
+
+        // Dark plate keeps the fader readable over every bottle stage.
+        context->setFillColor(CColor(16, 16, 22, 205));
+        context->drawRect(r, kDrawFilled);
+        context->setFrameColor(CColor(236, 236, 244, 90));
+        context->setLineWidth(1.f);
+        context->drawRect(r, kDrawStroked);
+
+        context->setFillColor(CColor(8, 8, 12, 235));
+        context->drawRect(track, kDrawFilled);
+        context->setFrameColor(CColor(236, 236, 244, 160));
+        context->drawRect(track, kDrawStroked);
+
+        const float t = std::clamp(getValue(), 0.f, 1.f);
+        const CCoord thumbX = track.left + t * track.getWidth();
+        if (thumbX > track.left + 1.0) {
+            context->setFillColor(kHotSauce);
+            context->drawRect(CRect(track.left + 1.0, track.top + 1.0, thumbX, track.bottom - 1.0),
+                              kDrawFilled);
+        }
+
+        const CRect thumb(thumbX - 6.0, r.top + 2.0, thumbX + 6.0, r.bottom - 2.0);
+        context->setFillColor(CColor(8, 8, 12, 140));
+        context->drawRect(CRect(thumb.left + 1.5, thumb.top + 1.5, thumb.right + 1.5,
+                                thumb.bottom + 1.5), kDrawFilled);
+        context->setFillColor(kText);
+        context->drawRect(thumb, kDrawFilled);
+        context->setFrameColor(kHotSauce);
+        context->setLineWidth(2.f);
+        context->drawRect(thumb, kDrawStroked);
+    }
+
+    float valueFromX(CCoord x) const {
+        const CRect r = getViewSize();
+        const CCoord left = r.left + 7.0;
+        const CCoord width = std::max<CCoord>(1.0, r.getWidth() - 14.0);
+        return static_cast<float>(std::clamp((x - left) / width, 0.0, 1.0));
+    }
+
+    void onMouseDownEvent(MouseDownEvent& event) override {
+        if (event.buttonState.isLeft()) {
+            if (!isEditing()) beginEdit();
+            dragStartX_ = event.mousePosition.x;
+            dragStartValue_ = getValue();
+            setValue(valueFromX(event.mousePosition.x));
+            valueChanged();
+            invalid();
+            event.consumed = true;
+        } else if (event.buttonState.isRight()) {
+            resetToDefault();
+            event.consumed = true;
+        }
+    }
+
+    void onMouseMoveEvent(MouseMoveEvent& event) override {
+        if (!isEditing() || !event.buttonState.has(MouseButton::Left)) return;
+        if (event.modifiers.is(ModifierKey::Shift)) {
+            const CCoord width = std::max<CCoord>(1.0, getViewSize().getWidth() - 14.0);
+            const float delta =
+                static_cast<float>((event.mousePosition.x - dragStartX_) / width) * 0.2f;
+            setValue(std::clamp(dragStartValue_ + delta, 0.f, 1.f));
+        } else {
+            setValue(valueFromX(event.mousePosition.x));
+        }
+        valueChanged();
+        invalid();
+        event.consumed = true;
+    }
+
+    void onMouseUpEvent(MouseUpEvent& event) override {
+        if (isEditing()) {
+            endEdit();
+            event.consumed = true;
+        }
+    }
+
+    void onMouseCancelEvent(MouseCancelEvent& event) override {
+        if (isEditing()) {
+            suppressNotify_ = true;
+            setValue(dragStartValue_);
+            suppressNotify_ = false;
+            valueChanged();
+            endEdit();
+            event.consumed = true;
+        }
+    }
+
+    void onMouseWheelEvent(MouseWheelEvent& event) override {
+        const float newValue =
+            std::clamp(getValue() + static_cast<float>(event.deltaY) * 0.02f, 0.f, 1.f);
+        const bool wasEditing = isEditing();
+        if (!wasEditing) beginEdit();
+        setValue(newValue);
+        valueChanged();
+        if (!wasEditing) endEdit();
+        invalid();
+        event.consumed = true;
+    }
+
+    void beginEdit() override {
+        CControl::beginEdit();
+        if (controller_) controller_->beginEdit(id_);
+    }
+
+    void endEdit() override {
+        if (controller_) controller_->endEdit(id_);
+        CControl::endEdit();
+    }
+
+    void valueChanged() override {
+        if (suppressNotify_) return;
+        if (controller_) {
+            controller_->setParamNormalized(id_, getValue());
+            controller_->performEdit(id_, getValue());
+        }
+    }
+
+    void resetToDefault() {
+        if (!isEditing()) beginEdit();
+        suppressNotify_ = true;
+        setValue(getDefaultValue());
+        suppressNotify_ = false;
+        valueChanged();
+        if (isEditing()) endEdit();
+        invalid();
+    }
+
+    void syncFromController() {
+        if (!controller_ || isEditing()) return;
+        const float norm = static_cast<float>(controller_->getParamNormalized(id_));
+        if (std::abs(norm - getValue()) > 1e-5f) {
+            suppressNotify_ = true;
+            setValue(norm);
+            suppressNotify_ = false;
+            setDirty(true);
+        }
+    }
+
+private:
+    EditController* controller_;
+    ParamID id_;
+    CCoord dragStartX_ = 0.0;
+    float dragStartValue_ = 0.0f;
+    bool suppressNotify_ = false;
+};
+
 class ChoiceButton : public CControl {
 public:
     ChoiceButton(const CRect& size, EditController* controller, ParamID id,
@@ -394,6 +590,18 @@ public:
         }
     }
 
+    void startCatBlast() {
+        catBlastActive_ = true;
+        catBlastTicks_ = kCatBlastTicks;
+        catBlastTick_ = 0;
+        catBlastSeed_ = catBlastSeed_ * 1664525u + 1013904223u;
+        if (catBlastSeed_ == 0) catBlastSeed_ = 1u;
+        for (int i = 0; i < kNumPads; ++i) startAnimation(i);
+        invalid();
+    }
+
+    bool isCatBlasting() const { return catBlastActive_; }
+
     void flash(int pad) {
         flashPad_ = pad;
         flashTicks_ = 8;
@@ -407,11 +615,23 @@ public:
             if (--flashTicks_ == 0) flashPad_ = -1;
             redraw = true;
         }
+        if (catBlastActive_) {
+            if (--catBlastTicks_ <= 0) {
+                catBlastActive_ = false;
+                catBlastTicks_ = 0;
+            }
+            ++catBlastTick_;
+            redraw = true;
+        }
         for (int i = 0; i < kNumPads; ++i) {
             auto& state = animation_[static_cast<size_t>(i)];
             if (!state.playing) continue;
             if (state.frame + 1 >= faceForPad(i).frames) {
-                state = PadAnimation{}; // finished: back to the rest frame
+                if (catBlastActive_) {
+                    state.frame = 0; // keep animated cats looping during the blast
+                } else {
+                    state = PadAnimation{}; // finished: back to the rest frame
+                }
             } else {
                 ++state.frame;
             }
@@ -433,13 +653,31 @@ public:
             const bool selected = i == selected_;
             const bool flashing = i == flashPad_ && flashTicks_ > 0;
             const bool sounding = (activityMask_ & (1u << i)) != 0;
-            const bool lit = selected || flashing || sounding;
-            const CColor accent = selected ? kTransientAccent
-                                           : (sounding ? kBodyAccent : kAccent);
+            const bool blasting = catBlastActive_;
+            const bool lit = selected || flashing || sounding || blasting;
+            CColor accent = selected ? kTransientAccent
+                                     : (sounding ? kBodyAccent : kAccent);
+            CColor blastColor = accent;
+            int blastAlpha = 0;
+            if (blasting) {
+                static const CColor kBlastPalette[] = {
+                    CColor(255, 66, 52),  CColor(255, 204, 0),  CColor(64, 232, 255),
+                    CColor(94, 230, 200), CColor(255, 122, 69), CColor(190, 96, 255),
+                    CColor(92, 255, 120), CColor(255, 255, 255),
+                };
+                constexpr uint32_t kPaletteCount =
+                    static_cast<uint32_t>(sizeof(kBlastPalette) / sizeof(kBlastPalette[0]));
+                const uint32_t h = blastHash(i);
+                blastColor = kBlastPalette[h % kPaletteCount];
+                blastAlpha = 120 + static_cast<int>((h >> 8) % 96);
+                accent = blastColor;
+            }
 
-            context->setFillColor(selected ? kTransientAccent
-                                           : (sounding ? kBodyAccent
-                                                       : (flashing ? kAccent : kPadIdle)));
+            context->setFillColor(blasting ? CColor(18, 18, 26)
+                                    : selected ? kTransientAccent
+                                    : sounding ? kBodyAccent
+                                    : flashing ? kAccent
+                                               : kPadIdle);
             context->drawRect(cell, kDrawFilled);
 
             const int faceIndex = i % kNumPadFaces;
@@ -463,15 +701,19 @@ public:
                     CDrawContext::Transform transformGuard(*context, transform);
                     context->drawBitmap(bitmap, CRect(0, 0, kFaceWidth, kFaceHeight), source);
                 }
-                if (lit) {
-                    // Tint the artwork with the state color, like the plain pads.
-                    context->setFillColor(CColor(accent.red, accent.green, accent.blue, 110));
-                    context->drawRect(cell, kDrawFilled);
-                }
             }
 
-            context->setFrameColor(lit ? (hasFace ? accent : kText) : kPanelBorder);
-            context->setLineWidth(lit ? 2.f : 1.f);
+            if (blasting || (hasFace && lit)) {
+                // State tint, or a per-tick flash color during Cat Blast.
+                const CColor tint = blasting ? blastColor : accent;
+                const int alpha = blasting ? blastAlpha : 110;
+                context->setFillColor(CColor(tint.red, tint.green, tint.blue, alpha));
+                context->drawRect(cell, kDrawFilled);
+            }
+
+            context->setFrameColor(blasting ? CColor(255, 255, 255)
+                                            : (lit ? (hasFace ? accent : kText) : kPanelBorder));
+            context->setLineWidth(blasting ? 3.f : (lit ? 2.f : 1.f));
             context->drawRect(cell, kDrawStroked);
 
             char label[16];
@@ -542,6 +784,11 @@ private:
         return kPadFaces[static_cast<size_t>(pad % kNumPadFaces)];
     }
 
+    uint32_t blastHash(int pad) const {
+        return hash32(catBlastSeed_ ^ (catBlastTick_ * 0x9E3779B1u) ^
+                      (static_cast<uint32_t>(pad + 1) * 0x85EBCA6Bu));
+    }
+
     void startAnimation(int pad) {
         if (pad < 0 || pad >= kNumPads) return;
         if (faceForPad(pad).frames <= 1) return; // static faces do not animate
@@ -562,15 +809,108 @@ private:
         return CRect(x, y, x + cellW, y + cellH);
     }
 
+    static constexpr int kCatBlastTicks = 40; // 40 x 50 ms editor ticks = 2 s
+
     int selected_ = 0;
     int flashPad_ = -1;
     int flashTicks_ = 0;
     uint16_t activityMask_ = 0;
     std::array<uint16_t, kNumTriggerParams> triggerCounters_{};
     bool triggerCountersValid_ = false;
+    bool catBlastActive_ = false;
+    int catBlastTicks_ = 0;
+    uint32_t catBlastTick_ = 0;
+    uint32_t catBlastSeed_ = 0x51ED270Bu;
     std::array<SharedPointer<CBitmap>, kNumPadFaces> faces_{};
     std::array<PadAnimation, kNumPads> animation_{};
     std::function<void(int, float)> onSelect_;
+};
+
+class HotSaucePanel : public CView {
+public:
+    explicit HotSaucePanel(const CRect& size) : CView(size) {
+        setMouseEnabled(false);
+        for (int i = 0; i < kNumHotSauceStages; ++i) {
+            char name[16];
+            std::snprintf(name, sizeof(name), "%03d.png", i);
+            images_[static_cast<size_t>(i)] =
+                VSTGUI::owned(new CBitmap(CResourceDescription(name)));
+        }
+    }
+
+    CLASS_METHODS_NOCOPY(HotSaucePanel, CView)
+
+    void setStage(int stage) {
+        stage = std::clamp(stage, 0, kNumHotSauceStages - 1);
+        if (stage_ == stage) return;
+        stage_ = stage;
+        invalid();
+    }
+
+    void draw(CDrawContext* context) override {
+        const CRect r = getViewSize();
+        context->setFillColor(CColor(250, 250, 252));
+        context->drawRect(r, kDrawFilled);
+
+        CBitmap* bitmap = images_[static_cast<size_t>(stage_)];
+        if (bitmap != nullptr && bitmap->isLoaded()) {
+            // The bottle artwork is 1792x576 (3.11:1). Fit it to the panel width
+            // and center it vertically so the spray at the left edge is never
+            // cropped. The D2D backend needs a transform to scale bitmaps.
+            constexpr float kSourceW = 1792.0f;
+            constexpr float kSourceH = 576.0f;
+            const float scale = static_cast<float>(r.getWidth()) / kSourceW;
+            const CCoord top = r.top + (r.getHeight() - kSourceH * scale) * 0.5;
+            const CGraphicsTransform transform =
+                CGraphicsTransform().scale(scale, scale).translate(r.left, top);
+            CDrawContext::Transform transformGuard(*context, transform);
+            context->drawBitmap(bitmap, CRect(0, 0, kSourceW, kSourceH));
+        }
+
+        context->setFrameColor(kPanelBorder);
+        context->setLineWidth(1.f);
+        context->drawRect(r, kDrawStroked);
+    }
+
+private:
+    std::array<SharedPointer<CBitmap>, kNumHotSauceStages> images_{};
+    int stage_ = 0;
+};
+
+class CatBlastButton : public CView {
+public:
+    CatBlastButton(const CRect& size, std::function<void()> onTrigger)
+    : CView(size), onTrigger_(std::move(onTrigger)) {}
+
+    CLASS_METHODS_NOCOPY(CatBlastButton, CView)
+
+    void setActive(bool active) {
+        if (active_ == active) return;
+        active_ = active;
+        invalid();
+    }
+
+    void draw(CDrawContext* context) override {
+        const CRect r = getViewSize();
+        context->setFillColor(active_ ? kHotSauce : CColor(92, 30, 22));
+        context->drawRect(r, kDrawFilled);
+        context->setFrameColor(active_ ? CColor(255, 244, 220) : kHotSauce);
+        context->setLineWidth(active_ ? 3.f : 2.f);
+        context->drawRect(r, kDrawStroked);
+        context->setFont(fontBlast);
+        context->setFontColor(active_ ? CColor(18, 10, 8) : CColor(255, 214, 196));
+        context->drawString("CAT BLAST", r, kCenterText);
+    }
+
+    void onMouseDownEvent(MouseDownEvent& event) override {
+        if (!event.buttonState.isLeft()) return;
+        if (onTrigger_) onTrigger_();
+        event.consumed = true;
+    }
+
+private:
+    std::function<void()> onTrigger_;
+    bool active_ = false;
 };
 
 class BackgroundView : public CView {
@@ -597,7 +937,6 @@ public:
         const CRect padsPanel(16, 62, 464, 744);
         const CRect bodyPanel(474, 62, 1064, 280);
         const CRect transientPanel(474, 290, 1064, 520);
-        const CRect hotPanel(474, 530, 1064, 744);
 
         auto panel = [&](const CRect& pr, const char* title, CColor accent) {
             context->setFillColor(kPanel);
@@ -612,32 +951,14 @@ public:
         panel(padsPanel, "PADS", kAccent);
         panel(bodyPanel, "BODY OSCILLATOR", kBodyAccent);
         panel(transientPanel, "TRANSIENT GENERATOR  (INDEPENDENT)", kTransientAccent);
-        panel(hotPanel, "HOT SAUCE", kHotSauce);
 
         context->setFont(fontLabel);
         context->setFontColor(kDimText);
         context->drawString("OSC SHAPE", CRect(486, 90, 620, 106), kLeftText);
         context->drawString("OSC SHAPE", CRect(486, 318, 620, 334), kLeftText);
         context->drawString("NOISE TYPE", CRect(486, 362, 620, 378), kLeftText);
-
-        context->setFont(fontBig);
-        context->setFontColor(kHotSauce);
-        context->drawString("ULTRA LIMIT CLIP", CRect(770, 560, 1050, 584), kLeftText);
-        context->setFont(fontLabel);
-        context->setFontColor(kDimText);
-        context->drawString("Folds the mix back on itself and", CRect(770, 590, 1050, 608), kLeftText);
-        context->drawString("pins the result to the ceiling.", CRect(770, 608, 1050, 626), kLeftText);
-        context->drawString("0 % = clean bypass", CRect(770, 636, 1050, 654), kLeftText);
-        context->drawString("100 % = limit of destruction", CRect(770, 654, 1050, 672), kLeftText);
-
-        context->setFont(fontLabel);
-        context->setFontColor(kDimText);
-        context->drawString("Click a pad to play it and edit it (click height = velocity).",
-                            CRect(26, 664, 454, 682), kLeftText);
-        context->drawString("MIDI notes 36-51 also trigger the pads. Mod wheel = Hot Sauce.",
-                            CRect(26, 682, 454, 700), kLeftText);
-        context->drawString("Animated cat pads play once each time the pad is triggered.",
-                            CRect(26, 700, 454, 718), kLeftText);
+        // The Hot Sauce panel is drawn entirely by HotSaucePanel (artwork + fader),
+        // and the pads info block is replaced by the CAT BLAST button.
     }
 };
 
@@ -654,6 +975,9 @@ BootyBlasterEditor::~BootyBlasterEditor() {
     knobs_.clear();
     choiceButtons_.clear();
     padGrid_ = nullptr;
+    hotPanel_ = nullptr;
+    hotFader_ = nullptr;
+    catBlastButton_ = nullptr;
 }
 
 bool PLUGIN_API BootyBlasterEditor::open(void* parent, const PlatformType& platformType) {
@@ -667,6 +991,9 @@ void PLUGIN_API BootyBlasterEditor::close() {
     knobs_.clear();
     choiceButtons_.clear();
     padGrid_ = nullptr;
+    hotPanel_ = nullptr;
+    hotFader_ = nullptr;
+    catBlastButton_ = nullptr;
     if (frame) {
         frame->forget();
         frame = nullptr;
@@ -689,6 +1016,9 @@ void BootyBlasterEditor::buildUI() {
 
     frame->addView(new BackgroundView(CRect(0, 0, kEditorWidth, kEditorHeight)));
 
+    hotPanel_ = new HotSaucePanel(CRect(474, 530, 1064, 744));
+    frame->addView(hotPanel_);
+
     padGrid_ = new PadGrid(CRect(26, 82, 454, 506), [this](int pad, float velocity) {
         selectPad(pad);
         previewPad(pad, velocity);
@@ -706,11 +1036,17 @@ void BootyBlasterEditor::buildUI() {
         choiceButtons_.push_back(button);
     };
 
-    // Pad FX + master.
+    // Pad FX + master. Hot Sauce is a horizontal fader over the reactive
+    // bottle artwork (no label/readout text on the panel).
     addKnob(CRect(30, 526, 170, 646), padParam(0, kFold), "Fold", kAccent);
     addKnob(CRect(170, 526, 310, 646), padParam(0, kCrush), "Crush", kAccent);
     addKnob(CRect(310, 526, 450, 646), pMasterVolume, "Master", kAccent);
-    addKnob(CRect(494, 550, 754, 730), pHotSauce, "Hot Sauce", kHotSauce);
+    hotFader_ = new HorizontalFader(CRect(494, 700, 1044, 730), controller, pHotSauce);
+    frame->addView(hotFader_);
+
+    catBlastButton_ =
+        new CatBlastButton(CRect(26, 664, 454, 718), [this]() { triggerCatBlast(); });
+    frame->addView(catBlastButton_);
 
     // Body.
     static const char* const kShapeLabels[] = {"Sine", "Tri", "Saw", "Rev", "Sqr"};
@@ -766,10 +1102,25 @@ void BootyBlasterEditor::previewPad(int pad, float velocity) {
     message->release();
 }
 
+void BootyBlasterEditor::triggerCatBlast() {
+    if (padGrid_) padGrid_->startCatBlast();
+    if (catBlastButton_) catBlastButton_->setActive(true);
+    if (!controller) return;
+
+    auto* component = static_cast<ComponentBase*>(controller);
+    IMessage* message = component->allocateMessage();
+    if (!message) return;
+    message->setMessageID("BootyBlasterCatBlast");
+    const tresult sent = component->sendMessage(message);
+    message->release();
+    if (sent == kResultTrue) ++pendingLocalCatBlasts_;
+}
+
 void BootyBlasterEditor::refreshControls() {
     if (!controller) return;
     for (auto* knob : knobs_) knob->syncFromController();
     for (auto* button : choiceButtons_) button->syncFromController();
+    if (hotFader_) hotFader_->syncFromController();
     if (padGrid_) {
         const double activity = controller->getParamNormalized(pPadActivity);
         const auto mask = static_cast<uint16_t>(
@@ -786,6 +1137,36 @@ void BootyBlasterEditor::refreshControls() {
         padGrid_->tick();
         padGrid_->setActivityMask(mask);
         padGrid_->setTriggerCounters(triggers);
+
+        // Cat Blast feedback counter: catches MIDI note 52 / host triggers.
+        // Local button clicks already started the visual, so consume the echo
+        // of those presses instead of restarting the same burst a tick later.
+        const uint16_t blastCounter = static_cast<uint16_t>(std::lround(
+            normalizedToPlain(pCatBlast, controller->getParamNormalized(pCatBlast))));
+        if (catBlastCounterValid_) {
+            const uint16_t diff = static_cast<uint16_t>(blastCounter - catBlastCounter_);
+            if (diff != 0) {
+                catBlastCounter_ = blastCounter;
+                int external = static_cast<int>(diff);
+                if (pendingLocalCatBlasts_ > 0) {
+                    const int consumed = std::min(pendingLocalCatBlasts_, external);
+                    pendingLocalCatBlasts_ -= consumed;
+                    external -= consumed;
+                }
+                if (external > 0) padGrid_->startCatBlast();
+            }
+        } else {
+            catBlastCounterValid_ = true;
+            catBlastCounter_ = blastCounter;
+        }
+
+        // Hot Sauce bottle stage follows the smoothed final-output RMS.
+        const double outputLevel = normalizedToPlain(
+            pOutputRms, controller->getParamNormalized(pOutputRms));
+        hotStage_ = nextHotStage(hotStage_, outputLevel);
+        if (hotPanel_) hotPanel_->setStage(hotStage_);
+
+        if (catBlastButton_) catBlastButton_->setActive(padGrid_->isCatBlasting());
     }
 }
 

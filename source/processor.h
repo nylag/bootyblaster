@@ -70,8 +70,13 @@ private:
     std::array<PreviewEvent, kPreviewQueueSize> previewQueue_{};
     std::atomic<uint32_t> previewWrite_{0};
     std::atomic<uint32_t> previewRead_{0};
+    std::atomic<uint32_t> catBlastRequests_{0};
     uint16_t lastActivityMask_ = 0;
     std::array<uint16_t, bootyblaster::kNumTriggerParams> lastTriggerPack_{};
+    uint16_t lastCatBlast_ = 0;
+    double sampleRate_ = 48000.0;
+    double outputRms_ = 0.0;
+    int32 lastOutputRms_ = -1;
 };
 
 } // namespace Vst

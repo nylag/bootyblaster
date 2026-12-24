@@ -13,6 +13,9 @@ namespace bbeditor {
 class Knob;
 class ChoiceButton;
 class PadGrid;
+class HotSaucePanel;
+class HorizontalFader;
+class CatBlastButton;
 } // namespace bbeditor
 
 class BootyBlasterEditor : public VSTGUIEditor {
@@ -30,12 +33,21 @@ private:
     void buildUI();
     void selectPad(int pad);
     void previewPad(int pad, float velocity);
+    void triggerCatBlast();
     void refreshControls();
 
     int selectedPad_ = 0;
     std::vector<bbeditor::Knob*> knobs_;
     std::vector<bbeditor::ChoiceButton*> choiceButtons_;
     bbeditor::PadGrid* padGrid_ = nullptr;
+    bbeditor::HotSaucePanel* hotPanel_ = nullptr;
+    bbeditor::HorizontalFader* hotFader_ = nullptr;
+    bbeditor::CatBlastButton* catBlastButton_ = nullptr;
+
+    int hotStage_ = 0;
+    bool catBlastCounterValid_ = false;
+    uint16_t catBlastCounter_ = 0;
+    int pendingLocalCatBlasts_ = 0;
 };
 
 } // namespace Vst

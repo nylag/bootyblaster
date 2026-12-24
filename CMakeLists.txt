@@ -59,8 +59,9 @@ endif()
 smtg_add_vst3plugin(bootyblaster PACKAGE_NAME "BootyBlaster" SOURCES_LIST ${plugin_sources})
 smtg_target_configure_version_file(bootyblaster)
 
-# Pad-face artwork (see tools/convert_pad_assets.ps1). Packaged into
-# Contents/Resources/<file> so the editor loads it via CResourceDescription.
+# Pad-face artwork (see tools/convert_pad_assets.ps1) and the Hot Sauce bottle
+# stages. Packaged into Contents/Resources/<file> so the editor loads them via
+# CResourceDescription.
 smtg_target_add_plugin_resources(bootyblaster
     RESOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_blac_cat.png
@@ -69,6 +70,11 @@ smtg_target_add_plugin_resources(bootyblaster
         ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_catlook.png
         ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_catstare.png
         ${CMAKE_CURRENT_SOURCE_DIR}/resources/face_kitten.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/000.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/001.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/002.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/003.png
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources/004.png
 )
 
 target_compile_features(bootyblaster PRIVATE cxx_std_17)
